@@ -16,6 +16,7 @@ This uses two hardware pushbuttons to control the nightlight's mode and brightne
 - Onboard NeoPixel on GPIO 18 (status indicator)
 - Left button on GPIO 5: advances to the next mode
 - Right button on GPIO 4: hold to dim, double-click to turn the ring off
+- 5V USB-style wall wart for a power supply
 
 
 ## Modes

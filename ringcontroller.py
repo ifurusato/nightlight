@@ -37,6 +37,18 @@ class RingController(Controller):
         self._btn_on           = None
         self._mode_pending     = False
         self._off_pending      = False
+        # candlelight support .........................
+        self._candle_active      = False
+        self._candle_stops       = [ COLOR_EMBERS, COLOR_TANGERINE, COLOR_ORANGE, COLOR_AMBER ]
+        self._candle_scale       = 0.8   # overall brightness, 0.0 to 1.0
+        self._candle_floor       = 8     # minimum non-zero channel value, before ring brightness
+        self._candle_interval_ms = 90    # sets the animation speed of the flame, larger numbers for slower.
+        self._candle_damping     = 0.9   # fraction of previous drift carried into each update, affects pace
+        self._candle_coupling    = 0.2   # pull toward the average of neighbouring pixels
+        self._candle_restore     = 0.02  # pull toward the center heat
+        self._candle_centre      = 0.6   # heat level each pixel drifts back toward
+        self._candle_turbulence  = 0.08  # size of the random change per update
+        self._candle_elapsed     = 0     # ms accumulated since the last update
         # establish modes 
         self._current_mode_index = -1
         self._modes = []
@@ -105,6 +117,7 @@ class RingController(Controller):
             self._mode_pending = True
 
     def _run_mode(self):
+        self._candle_active = False
         self._global_filter = 1.0  # reset the brightness filter to full (1.0)
         self._filter_phase = 0.0   # reset phase so next ramp starts at peak
         self._ring_offset = 0
@@ -113,9 +126,12 @@ class RingController(Controller):
         # execute all commands for the current mode
         commands = self._modes[self._current_mode_index]
         self._log.info('interface: cycling to mode {}'.format(self._current_mode_index))
-        for cmd in commands:
-            self.process(cmd)
-            time.sleep_ms(10)
+        if callable(commands):
+            commands()
+        else:
+            for cmd in commands:
+                self.process(cmd)
+                time.sleep_ms(10)
         self._update_ring()
         self._log.info("set mode: {}".format(self._current_mode_index))
 
@@ -129,6 +145,7 @@ class RingController(Controller):
             self._update_ring()
 
     def _run_off(self):
+        self._candle_active = False
         # kill ramping and turn everything off
         self.process('theme off')
         self.process('rotate off')
@@ -179,6 +196,51 @@ class RingController(Controller):
         _ring_timer.init(freq=self._ring_timer_hz, mode=Timer.PERIODIC, callback=self._action)
         return _ring_timer
 
+    # candlelight animation ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+    def candlelight(self):
+        self.process('rotate off')
+        self.process('theme off')
+        self._candle_heat = [random.random() for _ in range(self._ring_count)]
+        self._candle_drift = [0.0 for _ in range(self._ring_count)]
+        self._candle_elapsed = 0
+        self._candle_active = True
+        self._candle_step()
+
+    def _candle_step(self):
+        n = self._ring_count
+        heat = self._candle_heat
+        new_heat = []
+        new_drift = []
+        for i in range(n):
+            neighbours = (heat[(i - 1) % n] + heat[(i + 1) % n]) / 2
+            d = self._candle_drift[i] * self._candle_damping
+            d += (neighbours - heat[i]) * self._candle_coupling
+            d += (self._candle_centre - heat[i]) * self._candle_restore
+            d += (random.random() - 0.5) * self._candle_turbulence
+            new_heat.append(max(0.0, min(1.0, heat[i] + d)))
+            new_drift.append(d)
+        self._candle_heat = new_heat
+        self._candle_drift = new_drift
+        for i in range(n):
+            r, g, b = self._candle_colour(new_heat[i])
+            self._ring_model[i].color = (self._candle_floor_channel(r), self._candle_floor_channel(g), self._candle_floor_channel(b))
+        self._update_ring()
+
+    def _candle_colour(self, heat):
+        stops = self._candle_stops
+        pos = heat * (len(stops) - 1)
+        i = min(int(pos), len(stops) - 2)
+        f = pos - i
+        a = stops[i].rgb
+        b = stops[i + 1].rgb
+        return tuple(int((a[c] + (b[c] - a[c]) * f) * self._candle_scale) for c in range(3))
+
+    def _candle_floor_channel(self, value):
+        if value == 0:
+            return 0
+        return max(value, self._candle_floor)
+
     # mode definitions ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
 
     def _register_modes(self):
@@ -186,8 +248,9 @@ class RingController(Controller):
         Defines the available light modes. 
         Add new modes by appending a list of process commands.
         '''
+        self._modes.append(self.candlelight) # mode 0: driven directly, not by commands
 
-        self._modes.append([ # mode 0: one static embers .......................
+        self._modes.append([ # mode 1: one static embers .......................
             'rotate off',
             'theme off',
             'ring 1 darkness',    # left
@@ -201,7 +264,7 @@ class RingController(Controller):
             'theme on',
         ])
 
-        self._modes.append([ # mode 1: one static embers .......................
+        self._modes.append([ # mode 2: one static embers .......................
             'rotate off',
             'theme off',
             'ring 1 darkness',    # left
@@ -215,7 +278,7 @@ class RingController(Controller):
             'theme on',
         ])
 
-        self._modes.append([ # mode 2: dynamic candlelight ..........................
+        self._modes.append([ # mode 3: dynamic candlelight ..........................
             'theme candle 4', 
             'theme hz 17', 
             'theme on', 
@@ -223,7 +286,7 @@ class RingController(Controller):
             'rotate on',
         ])
 
-        self._modes.append([ # mode 3: static embers/tangering .................
+        self._modes.append([ # mode 4: static embers/tangering .................
             'rotate off',
             'theme off',
             'ring 1 embers',      # left
@@ -237,7 +300,7 @@ class RingController(Controller):
             'theme on',
         ])
 
-        self._modes.append([ # mode 4: static dark oranges .....................
+        self._modes.append([ # mode 5: static dark oranges .....................
             'theme off', 
             'rotate off', 
             'ring 1 orange', 
@@ -250,7 +313,7 @@ class RingController(Controller):
             'ring 8 tangerine'
         ])
 
-        self._modes.append([ # mode 5: dynamic embers ..........................
+        self._modes.append([ # mode 6: dynamic embers ..........................
             'theme embers 8', 
             'theme hz 12', 
             'theme on', 
@@ -258,7 +321,7 @@ class RingController(Controller):
             'rotate on',
         ])
 
-        self._modes.append([ # mode 6: dynamic warm ............................
+        self._modes.append([ # mode 7: dynamic warm ............................
             'theme warm 8', 
             'theme hz 9', 
             'theme on', 
@@ -266,7 +329,7 @@ class RingController(Controller):
             'rotate on'
         ])
 
-        self._umodes.append([ # mode 7: dynamic forest ..........................
+        self._umodes.append([ # mode 8: dynamic forest ..........................
             'theme forest 8', 
             'theme hz 4', 
             'theme on', 
@@ -274,14 +337,14 @@ class RingController(Controller):
             'rotate on'
         ])
 
-        self._umodes.append([ # mode 8: dynamic cool ............................
+        self._umodes.append([ # mode 9: dynamic cool ............................
             'rotation off',
             'theme cool 8', 
             'theme hz 3', 
             'theme on'
         ])
 
-        self._umodes.append([ # mode 9 ......................
+        self._umodes.append([ # mode 10 ......................
             'theme wild 8', 
             'theme on', 
             'rotate hz 30', 
@@ -385,6 +448,11 @@ class RingController(Controller):
         if self._off_pending:
             self._off_pending = False
             self._run_off()
+        if self._candle_active:
+            self._candle_elapsed += delta_ms
+            if self._candle_elapsed >= self._candle_interval_ms:
+                self._candle_elapsed = 0
+                self._candle_step()
         # 3. animation logic (Rotate/Theme)
         if self._rotate_pending:
             self._rotate_pending = False

@@ -286,7 +286,7 @@ class RingController(Controller):
             'rotate on',
         ])
 
-        self._modes.append([ # mode 4: static embers/tangering .................
+        self._modes.append([ # mode 4: static embers/tangerine .................
             'rotate off',
             'theme off',
             'ring 1 embers',      # left

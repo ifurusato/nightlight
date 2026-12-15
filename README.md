@@ -39,6 +39,33 @@ where changes occur per tick. These can be easily modified to suit your fancy.
 Modes 8 to 10 are defined but not currently selectable.
 
 
+## Customised Modes
+
+You can also modify the existing modes or add your own. They're defined by the set of 
+available commands in `ringcontroller.py', where commands turn themes and rotation on or off, 
+or set pixel colors. E.g.,
+
+```
+        self._modes.append([ # mode 4: static embers/tangerine .................
+            'rotate off',
+            'theme off',
+            'ring 1 embers',      # left
+            'ring 2 tangerine',   # back-left
+            'ring 3 orange',      # back
+            'ring 4 tangerine',   # back-right
+            'ring 5 embers',      # right
+            'ring 6 darkness',    # front-right
+            'ring 7 darkness',    # front 
+            'ring 8 darkness',    # front-left
+            'theme on',
+        ])
+```
+
+The available colors are defined in `colors.py` such as `COLOR_EMBERS` or `COLOR_TANGERINE`,
+and then referred to in the configuration by a lowercased version of that defined color name
+minus the `COLOR_` prefix. You can find the complete list of commands defined in the class.
+
+
 ## Files
 
 - `main.py`: entry point, configures the board and runs the controller loop

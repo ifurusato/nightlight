@@ -42,8 +42,8 @@ Modes 8 to 10 are defined but not currently selectable.
 ## Customised Modes
 
 You can also modify the existing modes or add your own. They're defined by the set of 
-available commands in `ringcontroller.py', where commands turn themes and rotation on or off, 
-or set pixel colors. E.g.,
+available commands in `ringcontroller.py', where commands are short strings that turn
+themes and rotation on or off, or set pixel colors. E.g.,
 
 ```
         self._modes.append([ # mode 4: static embers/tangerine .................

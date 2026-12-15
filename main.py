@@ -7,7 +7,7 @@
 #
 # author:   Ichiro Furusato
 # created:  2025-11-16
-# modified: 2026-02-11
+# modified: 2026-12-15
 
 import sys
 import time
@@ -37,7 +37,7 @@ print('configuring for {}…'.format(config['name']))
 
 if RELOAD_MODULES:
     import gc
-    for mod in ['main', 'i2c_slave', 'controller']:
+    for mod in ['main', 'controller']:
         if mod in sys.modules:
             del sys.modules[mod]
     gc.collect()
@@ -52,7 +52,7 @@ def create_controller(config):
     cls = getattr(module, class_name)
     return cls(config)
 
-async def i2c_loop(controller):
+async def main_loop(controller):
     global enabled
     _last_time = time.ticks_ms()
     while enabled:
@@ -66,7 +66,7 @@ def start():
     enabled = True
     try:
         controller = create_controller(config)
-        asyncio.run(i2c_loop(controller))
+        asyncio.run(main_loop(controller))
     except KeyboardInterrupt:
         print('\nCtrl-C caught; exiting…')
     except Exception as e:

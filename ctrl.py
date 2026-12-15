@@ -19,7 +19,7 @@ gc.collect()
 
 def run_cli():
 
-    ctrl = Controller()
+    ctrl = Controller({'name': 'UM TinyS3', 'family': 'TINYS3', 'color_order': 'GRB'})
     prompt = "▶ "
 
     print("Controller CLI")

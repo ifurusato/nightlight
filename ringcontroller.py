@@ -6,7 +6,7 @@
 #
 # author:   Ichiro Furusato
 # created:  2026-02-09
-# modified: 2026-04-09
+# modified: 2026-12-15
 
 import sys
 import time
@@ -35,6 +35,8 @@ class RingController(Controller):
         self._filter_phase     = 0.0  # For the "sine-like" fluctuation
         self._is_ramping       = False
         self._btn_on           = None
+        self._mode_pending     = False
+        self._off_pending      = False
         # establish modes 
         self._current_mode_index = -1
         self._modes = []
@@ -100,33 +102,39 @@ class RingController(Controller):
 
     def _on_button(self, gpio, state):
         if not state: # button up
-            self._global_filter = 1.0  # reset the brightness filter to full (1.0)
-            self._filter_phase = 0.0   # reset phase so next ramp starts at peak
-            self._ring_offset = 0
-            # increment index and wrap around based on current list size
-            self._current_mode_index = (self._current_mode_index + 1) % len(self._modes)
-            # execute all commands for the current mode
-            commands = self._modes[self._current_mode_index]
-            self._log.info('interface: cycling to mode {}'.format(self._current_mode_index))
-            for cmd in commands:
-                self.process(cmd)
-                time.sleep_ms(10)
-            self._update_ring()
-            self._log.info("set mode: {}".format(self._current_mode_index))
+            self._mode_pending = True
+
+    def _run_mode(self):
+        self._global_filter = 1.0  # reset the brightness filter to full (1.0)
+        self._filter_phase = 0.0   # reset phase so next ramp starts at peak
+        self._ring_offset = 0
+        # increment index and wrap around based on current list size
+        self._current_mode_index = (self._current_mode_index + 1) % len(self._modes)
+        # execute all commands for the current mode
+        commands = self._modes[self._current_mode_index]
+        self._log.info('interface: cycling to mode {}'.format(self._current_mode_index))
+        for cmd in commands:
+            self.process(cmd)
+            time.sleep_ms(10)
+        self._update_ring()
+        self._log.info("set mode: {}".format(self._current_mode_index))
 
     def _off_button_handler(self, gpio, event):
         '''Triggered by SmartButton (Off/Dimmer).'''
         self._is_ramping = False
         if event == 'double':
-            # kill ramping and turn everything off
-            self.process('theme off')
-            self.process('rotate off')
-            self.process('pixel off')
-            time.sleep(1)
-            self.reset_ring()
+            self._off_pending = True
         elif event == 'up':
             # stop ramping and lock the current brightness
             self._update_ring()
+
+    def _run_off(self):
+        # kill ramping and turn everything off
+        self.process('theme off')
+        self.process('rotate off')
+        self.process('pixel off')
+        time.sleep(1)
+        self.reset_ring()
 
     def x_off_button_handler(self, pin, event):
         if event == 'double':
@@ -370,6 +378,13 @@ class RingController(Controller):
             # Scales sine -1.0->1.0 to 0.1->1.0
             self._global_filter = 0.55 + 0.45 * math.sin(self._filter_phase)
             self._update_ring()
+        # deferred button actions, set from IRQ handlers
+        if self._mode_pending:
+            self._mode_pending = False
+            self._run_mode()
+        if self._off_pending:
+            self._off_pending = False
+            self._run_off()
         # 3. animation logic (Rotate/Theme)
         if self._rotate_pending:
             self._rotate_pending = False
@@ -400,7 +415,7 @@ class RingController(Controller):
         # then handle pixel off and parent tick
         super().tick(delta_ms)
 
-    # theme processing ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+    # theme processing ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
 
     def _populate(self, count, palette_name):
         palette = self._palettes.get(palette_name)
@@ -471,42 +486,42 @@ class RingController(Controller):
 
     def pre_process(self, cmd, arg0, arg1, arg2, arg3, arg4):
         '''
-        Pre-process the arguments, returning a response and color if a match occurs.
+        Pre-process the arguments, returning True and a color if a match occurs.
         Such a match precludes further processing.
         '''
 #       self._log.info("ring: pre-process command '{}' with arg0: '{}'; arg1: '{}'; arg2: '{}'; arg3: '{}'; arg4: '{}'".format(cmd, arg0, arg1, arg2, arg3, arg4))
         if arg0 == "__extend_here__":
-            return None, None
+            return False, None
 
         elif arg0 == "ring":
             try:
                 _rotating = self._enable_rotate
                 if arg1 == 'clear':
                     self.reset_ring()
-                    return Controller._PACKED_ACK, COLOR_BLACK
+                    return True, COLOR_BLACK
                 elif arg1 == 'all':
                     if arg2 == 'off' or arg2 == 'clear':
                         self.reset_ring()
-                        return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                        return True, COLOR_DARK_GREEN
                     else:
                         color = self._get_color(arg2, arg3)
                         if not color:
                             self._log.error("could not find color: arg2: '{}'; arg3: '{}'".format(arg2, arg3))
-                            return Controller._PACKED_ERR, COLOR_RED
+                            return True, COLOR_RED
                         for idx in range(self._ring_count):
                             self._set_ring_color(idx, color)
-                        return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                        return True, COLOR_DARK_GREEN
                 else:
 #                   self._log.info("ring command '{}' with arg0: '{}'; arg1: '{}'; arg2: '{}'; arg3: '{}'; arg4: '{}'".format(cmd, arg0, arg1, arg2, arg3, arg4))
                     index = int(arg1) - 1
-                    if 0 <= index <= 23:
+                    if 0 <= index < self._ring_count:
                         color = self._get_color(arg2, arg3)
                         if color:
                             self._set_ring_color(index, color)
-                            return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                            return True, COLOR_DARK_GREEN
                     else:
                         self._log.error("index value {} out of bounds (1-{}).".format(index, self._ring_count))
-                        return Controller._PACKED_ERR, COLOR_RED
+                        return True, COLOR_RED
                 self._log.error("could not process input: '{}'".format(cmd))
             except Exception as e:
                 self._log.error('{} raised by ring command: {}'.format(type(e), e))
@@ -514,37 +529,37 @@ class RingController(Controller):
                 raise
             finally:
                 self._enable_rotate = _rotating
-            return Controller._PACKED_ERR, COLOR_RED
+            return True, COLOR_RED
 
         elif arg0 == "rotate":
             if arg1:
                 if arg1 == 'on':
                     self._enable_rotate = True
                     self._restart_timer()
-                    return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                    return True, COLOR_DARK_GREEN
                 elif arg1 == 'off':
                     self._enable_rotate = False
                     self._restart_timer()
-                    return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                    return True, COLOR_DARK_GREEN
                 elif arg1 == 'fwd' or arg1 == 'cw':
                     self._rotate_direction = 1
-                    return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                    return True, COLOR_DARK_GREEN
                 elif arg1 == 'rev' or arg1 == 'ccw':
                     self._rotate_direction = -1
-                    return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                    return True, COLOR_DARK_GREEN
                 elif arg1 == 'hz':
                     hz = int(arg2)
                     if hz > 0:
                         self._restart_timer(hz)
-                        return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                        return True, COLOR_DARK_GREEN
                     else:
-                        return Controller._PACKED_ERR, COLOR_RED
+                        return True, COLOR_RED
                 else:
                     shift = int(arg1)
                     self._rotate_ring(shift)
-                return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                return True, COLOR_DARK_GREEN
             else:
-                return Controller._PACKED_ERR, COLOR_RED
+                return True, COLOR_RED
 
         elif arg0 == "theme":
             try:
@@ -553,17 +568,17 @@ class RingController(Controller):
                     if arg1 == 'on':
                         self._init_theme()
                         self._enable_theme = True
-                        return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                        return True, COLOR_DARK_GREEN
                     elif arg1 == 'off':
                         self._enable_theme = False
                         self._restart_timer()
-                        return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                        return True, COLOR_DARK_GREEN
                     elif arg1 == 'hz':
                         hz = int(arg2)
                         if hz > 0:
                             self._restart_timer(hz)
-                            return Controller._PACKED_ACK, COLOR_DARK_GREEN
-                        return Controller._PACKED_ERR, COLOR_RED
+                            return True, COLOR_DARK_GREEN
+                        return True, COLOR_RED
                     elif arg1 == 'pixels':
                         _themed = self._enable_theme
                         try:
@@ -572,8 +587,8 @@ class RingController(Controller):
                             if 1 <= target <= self._ring_count:
                                 self._theme_target_pixels = target
                                 self._init_theme(reset=True)
-                                return Controller._PACKED_ACK, COLOR_DARK_GREEN
-                            return Controller._PACKED_ERR, COLOR_RED
+                                return True, COLOR_DARK_GREEN
+                            return True, COLOR_RED
                         finally:
                             self._enable_theme = _themed
 
@@ -589,29 +604,29 @@ class RingController(Controller):
                             self._theme_target_pixels = target
                             if 1 <= target <= self._ring_count:
                                 self._populate(target, arg1)
-                                return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                                return True, COLOR_DARK_GREEN
                             else:
-                                return Controller._PACKED_ERR, COLOR_RED
+                                return True, COLOR_RED
                         except Exception as e:
                             self._log.error('{} raised with palette name: {}'.format(type(e), e))
-                            return Controller._PACKED_ERR, COLOR_RED
+                            return True, COLOR_RED
                         finally:
                             self._enable_theme = _themed
                             self._enable_rotate = _rotating
-                        return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                        return True, COLOR_DARK_GREEN
 
                     elif arg1 == 'steps':
                         steps = int(arg2)
                         if steps > 0:
                             self._pulse_steps = steps
-                            return Controller._PACKED_ACK, COLOR_DARK_GREEN
-                        return Controller._PACKED_ERR, COLOR_RED
+                            return True, COLOR_DARK_GREEN
+                        return True, COLOR_RED
                     else:
                         self._log.error("could not process input:  '{}'".format(cmd))
-                        return Controller._PACKED_ERR, COLOR_RED
-                    return Controller._PACKED_ACK, COLOR_DARK_GREEN
+                        return True, COLOR_RED
+                    return True, COLOR_DARK_GREEN
                 else:
-                    return Controller._PACKED_ERR, COLOR_RED
+                    return True, COLOR_RED
             except Exception as e:
                 self._log.error('{} raised by theme command: {}'.format(type(e), e))
                 sys.print_exception(e)
@@ -622,11 +637,11 @@ class RingController(Controller):
 
     def post_process(self, cmd, arg0, arg1, arg2, arg3, arg4):
         '''
-        Post-process the arguments, returning a NACK and color if no match on arg0 occurs.
+        Post-process the arguments, returning False and no color if no match on arg0 occurs.
         '''
 #       self._log.info("post-process command '{}' with arg0: '{}'; arg1: '{}'; arg2: '{}'; arg3: '{}'; arg4: '{}'".format(cmd, arg0, arg1, arg2, arg3, arg4))
         if arg0 == "__extend_here__":
-            return None, None
+            return False, None
         else:
             return super().post_process(cmd, arg0, arg1, arg2, arg3, arg4)
 

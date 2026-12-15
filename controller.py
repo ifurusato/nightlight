@@ -6,7 +6,7 @@
 #
 # author:   Ichiro Furusato
 # created:  2025-11-16
-# modified: 2026-02-12
+# modified: 2026-12-15
 
 import sys
 import time
@@ -18,19 +18,12 @@ from machine import RTC
 
 from colors import*
 from logger import Logger, Level
-from message_util import pack_message
 
 class Controller:
     _AUTOSTART_SERVICES = True           # auto-start services after delay
     _AUTOSTART_DELAY_MS = 1000           # delay in milliseconds before auto-start
-    # pre-packed constant responses
-    _PACKED_ACK  = pack_message('ACK')   # acknowledge okay
-    _PACKED_NACK = pack_message('NACK')  # acknowledge bad command
-    _PACKED_ERR  = pack_message('ERR')   # processing error occurred
-    _PACKED_PING = pack_message('PING')  # processing error occurred
-    _PACKED_DATA = pack_message('0000 1111 2222 3333 4444 5555 6666 7777') # sample data, packed
     '''
-    A controller for command strings received from the I2CSlave.
+    A controller for text command strings.
 
     Args:
         config: the application configuration
@@ -81,7 +74,7 @@ class Controller:
             print('error creating pixel timer.')
             sys.print_exception(e)
 
-    # public API ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+    # public API ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
 
     @property
     def pixel(self):
@@ -102,46 +95,43 @@ class Controller:
 
     def pre_process(self, cmd, arg0, arg1, arg2, arg3, arg4):
         '''
-        Pre-process the arguments, returning a response and color if a match occurs.
+        Pre-process the arguments, returning True and a color if a match occurs.
         Such a match precludes further processing.
         '''
 #       self._log.info("controller: pre-process command '{}' with arg0: '{}'; arg1: '{}'; arg2: '{}'; arg3: '{}'; arg4: '{}'".format(cmd, arg0, arg1, arg2, arg3, arg4))
         if arg0 == "__extend_here__":
-            return None, None
+            return False, None
         else:
-            return None, None
+            return False, None
 
     def post_process(self, cmd, arg0, arg1, arg2, arg3, arg4):
         '''
-        Post-process the arguments, returning a response and color if a match occurs.
+        Post-process the arguments, returning True and a color if a match occurs.
         Absent a match by this point is considered an error condition.
         '''
 #       self._log.info("post-process command '{}' with arg0: '{}'; arg1: '{}'; arg2: '{}'; arg3: '{}'; arg4: '{}'".format(cmd, arg0, arg1, arg2, arg3, arg4))
         if arg0 == "__extend_here__":
-            return None, None
+            return False, None
         else:
-            return None, None
+            return False, None
 
     def print_help(self):
         print('''
 Commands:
 
-    name                                    # return the name of the configured board
+    name                                    # print the name of the configured board
     time get | set <timestamp>              # set/get RTC time
     pixel off | <color> | <n> <color>       # control NeoPixel
     persist on | off                        # persist pixel after setting
     rgb [<n>] <red> <green> <blue>          # set NeoPixel to RGB
     heartbeat on | off                      # control heartbeat flash
-    ping                                    # returns "PING"
-    data                                    # return sample data
     reset                                   # force hardware reset''')
 
     def process(self, cmd):
         '''
-        Processes the callback from the I2C slave, returning 'ACK', 'NACK' or 'ERR'.
-        This calls pre_process() and post_process() in turn.
+        Processes a command string, calling pre_process() and post_process() in turn.
 
-        See get_help() for list of available commands.
+        See print_help() for list of available commands.
         '''
         _show_state = True
         if _show_state:
@@ -153,7 +143,7 @@ Commands:
             parts = cmd.lower().split()
             if len(parts) == 0:
                 _exit_color = COLOR_RED
-                return Controller._PACKED_ERR
+                return
             _arg0 = parts[0]
             _arg1 = parts[1] if len(parts) > 1 else None
             _arg2 = parts[2] if len(parts) > 2 else None
@@ -162,30 +152,29 @@ Commands:
 #           self._log.info("cmd: '{}'; arg0: '{}'; arg1: '{}'; arg2: '{}'; arg3: '{}'; arg4: '{}'".format(cmd, _arg0, _arg1, _arg2, _arg3, _arg4))
 
             # pre-process
-            _response, __exit_color = self.pre_process(cmd, _arg0, _arg1, _arg2, _arg3, _arg4)
-            if _response is not None:
+            _handled, __exit_color = self.pre_process(cmd, _arg0, _arg1, _arg2, _arg3, _arg4)
+            if _handled:
                 _exit_color = __exit_color
-                return _response
+                return
 
             if _arg0 == "name":
                 _exit_color = COLOR_DARK_GREEN
-                return pack_message(self._name)
+                print(self._name)
 
             elif _arg0 == "help":
                 self.print_help()
                 _exit_color = COLOR_DARK_GREEN
-                return Controller._PACKED_ACK
 
             elif _arg0 == "time":
 #               self._log.info('time: {}, {}'.format(_arg1, _arg2))
                 if _arg1 == 'set':
                     _exit_color = COLOR_DARK_GREEN
-                    return self._set_time(_arg2)
+                    self._set_time(_arg2)
                 elif _arg1 == 'get':
                     _exit_color = COLOR_DARK_GREEN
-                    return pack_message(self._rtc_to_iso(RTC().datetime()))
-                _exit_color = COLOR_RED
-                return Controller._PACKED_ERR
+                    print(self._rtc_to_iso(RTC().datetime()))
+                else:
+                    _exit_color = COLOR_RED
 
             elif _arg0 == "pixel":
                 # any calls to pixel disable heartbeat
@@ -199,42 +188,35 @@ Commands:
                     if not color:
                         self._log.warning("could not find color: arg1: '{}'; arg2: '{}'".format(_arg1, _arg2))
                         _exit_color = COLOR_RED
-                        return Controller._PACKED_ERR
+                        return
                     self._pixel.set_color(0, color)
-                    return Controller._PACKED_ACK
+                    return
                 else:
                     self._log.warning('no pixel available.')
                 _exit_color = COLOR_RED
-                return Controller._PACKED_ERR
 
             elif _arg0 == "persist":
                 if _arg1 == 'on':
                     self._pixel_persist = True
                     _exit_color = COLOR_BLACK # otherwise it'd be on
-                    return Controller._PACKED_ACK
                 elif _arg1 == 'off':
                     self._pixel_persist = False
                     _exit_color = COLOR_DARK_GREEN
-                    return Controller._PACKED_ACK
                 else:
                     self._log.error("unrecognised persist argument: {}'".format(_arg1))
                     _exit_color = COLOR_RED
-                    return Controller._PACKED_ERR
 
             elif _arg0 == "heartbeat":
                 if _arg1 == 'on':
                     self._pixel_persist = False # contradictory, so off
                     self._enable_heartbeat(True)
                     _exit_color = COLOR_DARK_GREEN
-                    return Controller._PACKED_ACK
                 elif _arg1 == 'off':
                     self._enable_heartbeat(False)
                     _exit_color = COLOR_DARK_GREEN
-                    return Controller._PACKED_ACK
                 else:
                     self._log.error("unrecognised argument: '{}'".format(_arg1))
                     _exit_color = COLOR_RED
-                    return Controller._PACKED_ERR
 
             elif _arg0 == "rgb":
                 # e.g., rgb [3] 130 40 242
@@ -252,69 +234,37 @@ Commands:
                     blue  = int(_arg3)
                 self._log.info("rgb: index: {}; red: '{}'; green: '{}'; blue: '{}'".format(index, red, green, blue))
                 self._pixel.set_color(index, (red, green, blue))
-                return Controller._PACKED_ACK
-
-            elif _arg0 == "ping":
-                _exit_color = COLOR_DARK_GREEN
-                return Controller._PACKED_PING
-
-            elif _arg0 == "data": # data request (TBD)
-#               _exit_color = COLOR_FUCHSIA
-#               return Controller._PACKED_DATA
-                _message, _exit_color = self._get_data()
-                return pack_message(_message)
 
             elif _arg0 == "reset":
                 import machine
 
                 self._log.info('performing microcontroller reset…')
                 machine.reset()
-                return Controller._PACKED_ACK
 
             else:
                 # post-process
-                _response, _exit_color = self.post_process(cmd, _arg0, _arg1, _arg2, _arg3, _arg4)
-                if _response is not None:
+                _handled, __exit_color = self.post_process(cmd, _arg0, _arg1, _arg2, _arg3, _arg4)
+                if _handled:
                     _exit_color = __exit_color
-                    return _response
-                else:
-                    self._log.warning("unrecognised command '{}' as arguments: {}{}{}{}{}".format(
-                            cmd,
-                            "; arg0: '{}'".format(_arg0) if _arg0 else '',
-                            "; arg1: '{}'".format(_arg1) if _arg1 else '',
-                            "; arg2: '{}'".format(_arg2) if _arg2 else '',
-                            "; arg3: '{}'".format(_arg3) if _arg3 else '',
-                            "; arg2: '{}'".format(_arg4) if _arg4 else ''))
-                    return Controller._PACKED_NACK, COLOR_ORANGE
+                    return
+                self._log.warning("unrecognised command '{}' as arguments: {}{}{}{}{}".format(
+                        cmd,
+                        "; arg0: '{}'".format(_arg0) if _arg0 else '',
+                        "; arg1: '{}'".format(_arg1) if _arg1 else '',
+                        "; arg2: '{}'".format(_arg2) if _arg2 else '',
+                        "; arg3: '{}'".format(_arg3) if _arg3 else '',
+                        "; arg2: '{}'".format(_arg4) if _arg4 else ''))
+                _exit_color = COLOR_ORANGE
 
         except Exception as e:
             self._log.error("{} raised by controller: {}".format(type(e), e))
             sys.print_exception(e)
             _exit_color = COLOR_RED
-            return Controller._PACKED_ERR
         finally:
             if _show_state:
                 self._pixel.set_color(0, _exit_color)
 
     # ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
-
-    def _get_data(self):
-        '''
-        Return data (TBD).
-        '''
-        _data = '0000 1111 2222 33333' # 20 chars
-#       _data = '0000 1111 2222 3333 4444 5555 6666 77777' # 40 characters
-#       _data = '0000 1111 2222 3333 4444 5555 6666 7777 8888 9999 AAAA BBBB CC' # 62 chars
-#       self._log.info('data: {} chars.'.format(len(_data)))
-        _exit_color = COLOR_FUCHSIA
-        return _data, _exit_color
-
-    def _on_command(self, cmd):
-        '''
-        The callback from the I2C slave, passes the command on for processing,
-        returning the result.
-        '''
-        return self.process(cmd)
 
     def _led_off(self, timer=None):
         if self._pixel:
@@ -387,9 +337,7 @@ Commands:
             self._log.info('time before: {}'.format(self._rtc_to_iso(RTC().datetime())))
             RTC().datetime(self._parse_timestamp(timestamp))
             self._log.info('time after:  {}'.format(self._rtc_to_iso(RTC().datetime())))
-            return Controller._PACKED_ACK
         except Exception as e:
             self._log.error("{} raised by tinyfx controller: {}".format(type(e), e))
-            return Controller._PACKED_ERR
 
 #EOF
